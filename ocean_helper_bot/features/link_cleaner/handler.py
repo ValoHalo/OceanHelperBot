@@ -11,8 +11,14 @@ from ocean_helper_bot.features.link_cleaner.service import clean_links
 from ocean_helper_bot.features.link_cleaner.management import STORE_KEY, handle_input
 
 LOGGER = logging.getLogger(__name__)
-URL_PATTERN = re.compile(r"https?://[^\s<>\[\]`]+", re.IGNORECASE)
-TRAILING_PUNCTUATION = ".,!?;:，。！？；：、\"'“”‘’)}"
+URL_PATTERN = re.compile(r"https?://[^\s<>\[\]`，。！？；：、（）【】「」『』《》“”‘’]+", re.IGNORECASE)
+TRAILING_PUNCTUATION = ".,!?;:，。！？；：、\"'“”‘’)}】」』》）]"
+
+
+def extract_urls(text: str) -> list[str]:
+    return list(
+        _deduplicate(match.group(0).rstrip(TRAILING_PUNCTUATION) for match in URL_PATTERN.finditer(text))
+    )
 
 
 def _message_urls(message: Message) -> list[str]:
@@ -27,7 +33,7 @@ def _message_urls(message: Message) -> list[str]:
         elif entity.type == MessageEntityType.URL:
             urls.append(parse_entity(entity))
 
-    urls.extend(match.group(0).rstrip(TRAILING_PUNCTUATION) for match in URL_PATTERN.finditer(text))
+    urls.extend(extract_urls(text))
     return list(_deduplicate(urls))
 
 

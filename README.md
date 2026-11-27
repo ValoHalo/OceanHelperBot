@@ -4,19 +4,23 @@
 
 ## 已支持的链接
 
-- 京东：`3.cn`、`item.jd.com`、`item.m.jd.com`、`m.jd.com`
-- 淘宝和天猫：`e.tb.cn`、`m.tb.cn`、`m.taobao.com`、淘宝/天猫商品页
-- 哔哩哔哩：`b23.tv`、`m.bilibili.com`、哔哩哔哩视频页
-- Pixiv：`pixiv.net` → `phixiv.net`，`www.pixiv.net` → `www.phixiv.net`
-- X：`x.com` → `fixupx.com`，同时支持 `www.x.com`、`m.x.com`、`mobile.x.com`
-- Twitter：`twitter.com` → `fxtwitter.com`，同时支持 `www.twitter.com`、`m.twitter.com`、`mobile.twitter.com`
+- 京东：`3.cn`、`u.jd.com`、`item.jd.com`、`item.m.jd.com`、`mall.jd.com`、`shop.m.jd.com`（仅处理商品页与店铺页）
+- 淘宝和天猫：`e.tb.cn`、`m.tb.cn`、`tb.cn`、淘宝/天猫商品页与店铺页（活动/邀请等非商品/店铺页原样保留）
+- 哔哩哔哩：`b23.tv`、`acg.tv`、`www.bilibili.com`、`m.bilibili.com`、`space.bilibili.com`、`t.bilibili.com`（视频、UP 主页、动态）
+- 微信公众号：`mp.weixin.qq.com`（`/s/...` 短链与 `/s?...` 长链、合集）、`w.url.cn`、`mmbizurl.cn`、`url.cn`
+- 百度贴吧：`tieba.baidu.com`、`c.tieba.baidu.com`、`tiebac.baidu.com`、`wapp.baidu.com`、`jump2.bdimg.com`、`jump.bdimg.com`、`dwz.cn`、`mr.baidu.com`（帖子、吧主页、用户主页）
+- 小红书：`xhslink.com`、`xhslink.cn`、`www.xiaohongshu.com`、`xiaohongshu.com`、`m.xiaohongshu.com`（帖子/笔记、用户主页）
+- 网易云音乐：`163cn.tv`、`y.music.163.com`、`m.music.163.com`、`music.163.com`（支持移动端、短链及 `#/` 网页路由规范化）
+- Pixiv：`pixiv.net` → `phixiv.net`，`www.pixiv.net` → `www.phixiv.net`（仅替换作品页，非作品页仅清理参数）
+- X：`x.com` → `fixupx.com`，同时支持 `www.x.com`、`m.x.com`、`mobile.x.com`（仅替换帖子页，非帖子页仅清理参数）
+- Twitter：`twitter.com` → `fxtwitter.com`，同时支持 `www.twitter.com`、`m.twitter.com`、`mobile.twitter.com`（仅替换帖子页，非帖子页仅清理参数）
 - 其他 HTTP(S) 长链：删除常见跟踪参数，保留未知的功能参数
 
 已支持站点中具有明确对应关系的手机版页面会转换为 PC 版页面。回复中只包含清洗后的链接。同一条消息中有多个可清洗链接时，每行回复一个。链接没有变化或短链解析失败时不会回复。
 
 淘宝和天猫商品链接保留商品 `id` 和选择商品规格的 `skuid` 参数（包括 `skuId` 写法）。
 
-哔哩哔哩视频链接保留末尾的 `/`、时间跳转参数 `t` 和分 P 参数 `p`，其他查询参数默认删除。机器人回复会启用网页预览；同一条回复包含多个链接时，使用第一个清洗后的链接生成预览。
+哔哩哔哩视频链接保留时间跳转参数 `t` 和分 P 参数 `p`，其他查询参数默认删除，且不再强制补全末尾 `/`。机器人回复会启用网页预览；同一条回复包含多个链接时，使用第一个清洗后的链接生成预览。
 
 ## 链接规则管理
 
@@ -51,13 +55,16 @@
 
 | 站点 | 初始允许的参数 |
 | --- | --- |
-| 京东商品 | 无 |
-| 京东主页及其手机版 | `keyword`、`page` |
+| 京东商品 / 店铺 | 无 |
 | 淘宝、天猫商品 | `id`、`skuid`（兼容 `skuId`） |
-| 淘宝主页及其手机版 | `q`、`page` |
-| 哔哩哔哩 | `p`、`t` |
-| Pixiv | `illust_id`、`mode`、`id`、`p`、`word`、`lang` |
-| X、Twitter | `lang`、`q`、`f` |
+| 淘宝店铺 | `shop_id`、`user_id` |
+| 哔哩哔哩（视频 / 主页 / 动态） | `p`、`t` |
+| 微信公众号 | `__biz`、`mid`、`idx`、`sn`、`action`、`album_id` |
+| 百度贴吧（帖子 / 吧 / 主页） | `kw`、`pn`、`pid`、`cid`、`see_lz`、`tab`、`id`、`un`（自动去掉默认的 `see_lz=0`） |
+| 小红书（笔记 / 主页） | `xsec_token`、`xsec_source` |
+| 网易云音乐 | `id` |
+| Pixiv | 仅删跟踪参数（保留业务参数） |
+| X、Twitter | 仅删跟踪参数（额外屏蔽 `s`、`t`、`ref_src`、`ref_url`、`cn`、`reflog`，保留业务参数如 `lang`、`q`、`f`、`screen_name`） |
 
 首次启动自动把现有站点、包含域名、域名替换和上述白名单导入 `data/link_cleaner.sqlite3`。导入在一个数据库事务中完成，失败会回滚。数据库记录迁移版本，后续启动不会覆盖用户修改，也不会重新添加已删除的规则。旧版允许未知参数的站点，升级后会按表中的严格白名单删除其余参数；可通过 `/whitelist` 调整。
 
@@ -145,15 +152,21 @@ python -m ocean_helper_bot
 
 每项群组功能放在 `ocean_helper_bot/features/` 的独立目录中，并暴露 `register(application)`。在 `ocean_helper_bot/features/__init__.py` 注册新功能即可。
 
-普通站点通过 `/addlink` 添加即可。如果需要新的短链解析方式，在 `link_cleaner/processors.py` 中实现解析器，将其注册到 `service.py` 的 `RESOLVERS`，并在规则中关联解析器。解析器应保留解析结果的查询参数，统一由规则白名单执行过滤。
+普通站点（包括短链展开、路径限制、正则改写与参数白名单）均可直接通过私聊 `/addlink` / `/links` 声明式配置，无需新增站点处理类。内置默认规则定义在 `ocean_helper_bot/features/link_cleaner/rules.py` 的 `DEFAULT_RULES` 中。
 
 ## 测试
+
+运行离线机制测试：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-测试使用模拟 Telegram/HTTP 请求和临时 SQLite 数据库，不发送真实消息或修改运行数据。
+使用真实链接/分享文案直接实测（会按 `.env` 的 `PROXY_URL` 联网展开短链）：
+
+```powershell
+.\.venv\Scripts\python.exe -m ocean_helper_bot.features.link_cleaner.check "你的分享文案或链接"
+```
 
 ## License
 

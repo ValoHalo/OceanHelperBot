@@ -4,72 +4,168 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import httpx
 
 from ocean_helper_bot.features.link_cleaner.processors import (
-    BilibiliProcessor, JdProcessor, TaobaoProcessor,
-    TRACKING_PARAMETER_PROCESSOR, is_social_preview_url,
+    expand_short_url,
+    is_social_preview_url,
+    url_host,
 )
 from ocean_helper_bot.features.link_cleaner.rules import (
-    DEFAULT_RULES, LinkRule, RuleStore, apply_rule,
+    DEFAULT_RULES,
+    LinkRule,
+    RuleStore,
+    apply_rewrites,
+    apply_rule,
+    clean_tracking_params,
 )
 
 LOGGER = logging.getLogger(__name__)
-RESOLVERS = {"jd": JdProcessor(), "taobao": TaobaoProcessor(), "bilibili": BilibiliProcessor()}
+MAX_PIPELINE_HOPS = 4
 
 
-async def transform_url(url: str, rule: LinkRule, client: httpx.AsyncClient) -> str:
+def _needs_http(url: str, rule: LinkRule | None) -> bool:
+    return rule is not None and rule.enabled and url_host(url) in rule.expand_hosts
+
+
+def _merge_source_params(candidate: str, original: list[tuple[str, str]]) -> str:
+    parsed = urlsplit(candidate)
+    groups: dict[str, list[tuple[str, str]]] = {}
+    for name, value in original:
+        groups.setdefault(name, []).append((name, value))
+    previous = parse_qsl(parsed.query, keep_blank_values=True)
+    # Explicit parameters on the shared short URL override redirect defaults.
+    merged: list[tuple[str, str]] = []
+    used: set[str] = set()
+    for name, value in previous:
+        if name not in groups:
+            merged.append((name, value))
+        elif name not in used:
+            merged.extend(groups[name])
+            used.add(name)
+    merged.extend((name, value) for name, value in original if name not in used)
+    if merged == previous:
+        return candidate
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(merged), parsed.fragment))
+
+
+async def transform_url(
+    url: str,
+    rule: LinkRule,
+    client: httpx.AsyncClient | None,
+    *,
+    by_host: dict[str, LinkRule] | None = None,
+) -> str:
     if not rule.enabled:
         return url
-    resolver = RESOLVERS.get(rule.processor)
-    candidate = url
-    if resolver is not None:
-        candidate = await resolver.clean(url, client, preserve_parameters=True)
-        if candidate is None:
-            if urlsplit(url).hostname in {"3.cn", "e.tb.cn", "m.tb.cn", "b23.tv"}:
-                raise ValueError("短链解析失败，请更换链接后重试。")
-            candidate = url
-        if candidate != url:
-            original = [(name, value) for name, value in parse_qsl(urlsplit(url).query, keep_blank_values=True) if rule.allows(name)]
-            if original:
-                parsed = urlsplit(candidate)
-                groups = {}
-                for name, value in original:
-                    groups.setdefault(name, []).append((name, value))
-                previous = parse_qsl(parsed.query, keep_blank_values=True)
-                # Explicit parameters on the shared URL override redirect defaults.
-                # Keep the canonical ordering and preserve repeated values.
-                merged, used = [], set()
-                for name, value in previous:
-                    if name not in groups:
-                        merged.append((name, value))
-                    elif name not in used:
-                        merged.extend(groups[name])
-                        used.add(name)
-                merged.extend((name, value) for name, value in original if name not in used)
-                if merged != previous:
-                    candidate = urlunsplit((parsed.scheme, parsed.netloc, parsed.path, urlencode(merged), parsed.fragment))
-    return apply_rule(candidate, rule)
+
+    # Stage 1: Short-link resolution (if the incoming host is a configured short-link host).
+    was_expanded = False
+    full_url = url
+    active_rule = rule
+    if url_host(url) in rule.expand_hosts:
+        if client is None:
+            raise ValueError("短链解析失败，请更换链接后重试。")
+        expanded = await expand_short_url(
+            url,
+            client,
+            short_hosts=set(rule.expand_hosts),
+            fallback_host=rule.host,
+            body_pattern=rule.body_pattern,
+        )
+        if expanded is None:
+            raise ValueError("短链解析失败，请更换链接后重试。")
+
+        resolved_host = url_host(expanded)
+        target_rule = (by_host or {}).get(resolved_host)
+        if resolved_host in rule.hosts:
+            active_rule = rule
+        elif target_rule is not None:
+            active_rule = target_rule
+        else:
+            # Expanded to an unconfigured host (e.g., activity/invite H5 page like pages-fast.m.taobao.com
+            # or pro.m.jd.com): leave the original short link untouched to avoid breaking invites/coupons.
+            return url
+
+        if not active_rule.enabled:
+            return url
+
+        original_allowed = [
+            (name, value)
+            for name, value in parse_qsl(urlsplit(url).query, keep_blank_values=True)
+            if active_rule.allows(name, value)
+        ]
+        if original_allowed:
+            expanded = _merge_source_params(expanded, original_allowed)
+        full_url = expanded
+        was_expanded = True
+
+    # Stage 2: Declarative rule pattern engine (rewrites -> path check -> replacement + param cleaning).
+    current_url = full_url
+    current_rule = active_rule
+    visited_urls = {url, full_url}
+
+    for _ in range(MAX_PIPELINE_HOPS):
+        if not current_rule.enabled:
+            return url if was_expanded else current_url
+
+        rewritten = apply_rewrites(current_url, current_rule)
+        if was_expanded and current_rule.path_pattern and not current_rule.matches_path(urlsplit(rewritten).path):
+            # Expanded URL landed on a non-target path (e.g., activity/lottery page): keep original short link.
+            return url
+
+        transformed = apply_rule(current_url, current_rule)
+        next_host = url_host(transformed)
+        if next_host not in current_rule.hosts and by_host and next_host in by_host:
+            next_rule = by_host[next_host]
+            if next_rule.host != current_rule.host and transformed not in visited_urls:
+                visited_urls.add(transformed)
+                current_url = transformed
+                current_rule = next_rule
+                continue
+        return transformed
+
+    return current_url
 
 
 def link_client(proxy_url: str | None = None) -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        follow_redirects=True, max_redirects=10,
-        timeout=httpx.Timeout(15.0, connect=10.0), proxy=proxy_url,
+        follow_redirects=True,
+        max_redirects=10,
+        timeout=httpx.Timeout(15.0, connect=10.0),
+        proxy=proxy_url,
         headers={"User-Agent": "Mozilla/5.0 Chrome/131.0.0.0 Safari/537.36"},
     )
 
 
 async def preview_rule(rule: LinkRule, proxy_url: str | None = None) -> str:
-    async with link_client(proxy_url) as client:
-        return await transform_url(rule.sample_url, rule, client)
+    if _needs_http(rule.sample_url, rule):
+        async with link_client(proxy_url) as client:
+            return await transform_url(rule.sample_url, rule, client)
+    return await transform_url(rule.sample_url, rule, None)
+
+
+async def _clean_one(
+    url: str,
+    rule: LinkRule | None,
+    client: httpx.AsyncClient | None,
+    by_host: dict[str, LinkRule],
+) -> str | None:
+    try:
+        if rule is not None:
+            return await transform_url(url, rule, client, by_host=by_host)
+        return clean_tracking_params(url)
+    except (httpx.HTTPError, ValueError):
+        LOGGER.warning("Could not clean link for host %s", url_host(url) or "unknown")
+        return None
 
 
 async def clean_links(
-    source_urls: list[str], proxy_url: str | None = None,
+    source_urls: list[str],
+    proxy_url: str | None = None,
     store: RuleStore | None = None,
 ) -> list[str]:
     rules = store.list_rules() if store is not None else DEFAULT_RULES
     by_host = {host: rule for rule in rules for host in rule.hosts}
     targets = {rule.replacement for rule in rules if rule.enabled and rule.replacement}
-    pending = []
+    pending: list[tuple[str, LinkRule | None]] = []
     for url in source_urls:
         try:
             parsed = urlsplit(url)
@@ -85,14 +181,18 @@ async def clean_links(
             continue
     if not pending:
         return []
-    cleaned = []
-    async with link_client(proxy_url) as client:
+
+    needs_http = any(_needs_http(url, rule) for url, rule in pending)
+    cleaned: list[str] = []
+    if needs_http:
+        async with link_client(proxy_url) as client:
+            for url, rule in pending:
+                result = await _clean_one(url, rule, client, by_host)
+                if result and result != url and result not in cleaned:
+                    cleaned.append(result)
+    else:
         for url, rule in pending:
-            try:
-                result = await transform_url(url, rule, client) if rule else await TRACKING_PARAMETER_PROCESSOR.clean(url, client)
-            except (httpx.HTTPError, ValueError):
-                LOGGER.warning("Could not clean a link with processor %s", rule.processor if rule else "generic")
-                continue
+            result = await _clean_one(url, rule, None, by_host)
             if result and result != url and result not in cleaned:
                 cleaned.append(result)
     return cleaned
