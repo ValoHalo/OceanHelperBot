@@ -375,6 +375,10 @@ DEFAULT_RULES = (
             r"|/video/(?:BV[0-9A-Za-z]{10}|av\d+)(?=[/?#\s\"'<>]|$)[^\s\"'<>\\]*"
         ),
         rewrites=(
+            (
+                r"^https?://(?:(?:www|m)\.)?bilibili\.com/(?:[a-z]{2}(?:-[A-Za-z]+)?)(/video/|/opus/)",
+                r"https://www.bilibili.com\1",
+            ),
             (r"^https?://(?:m\.)?bilibili\.com(/video/|/opus/)", r"https://www.bilibili.com\1"),
             (r"^https?://m\.bilibili\.com/space/(\d+)", r"https://space.bilibili.com/\1"),
             (r"^https?://m\.bilibili\.com/dynamic/(\d+)", r"https://t.bilibili.com/\1"),
