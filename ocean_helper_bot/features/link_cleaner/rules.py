@@ -71,7 +71,7 @@ _LEGACY_OVERSEAS_DEFAULTS = {
     "pixiv.net": ("illust_id", "mode", "id", "p", "word", "lang"),
     "www.pixiv.net": ("illust_id", "mode", "id", "p", "word", "lang"),
 }
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 def is_tracking_param(name: str, extra_strip: tuple[str, ...] = ()) -> bool:
@@ -559,8 +559,13 @@ class RuleStore:
                 updated = replace(updated, expand_hosts=merged_expand)
             if default.body_pattern and (updated.revision == -1 or not updated.body_pattern):
                 updated = replace(updated, body_pattern=default.body_pattern)
-            if default.rewrites and (updated.revision == -1 or not updated.rewrites):
-                updated = replace(updated, rewrites=default.rewrites)
+            if default.rewrites:
+                if updated.revision == -1 or not updated.rewrites:
+                    updated = replace(updated, rewrites=default.rewrites)
+                elif rule.host == "www.bilibili.com":
+                    locale_rewrite = default.rewrites[0]
+                    if locale_rewrite not in updated.rewrites:
+                        updated = replace(updated, rewrites=(locale_rewrite, *updated.rewrites))
             if default.path_pattern and updated.path_pattern is None:
                 if rule.host not in {"x.com", "twitter.com", "pixiv.net", "www.pixiv.net"} or updated.replacement == default.replacement:
                     updated = replace(updated, path_pattern=default.path_pattern)
